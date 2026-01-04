@@ -2,6 +2,10 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 
 let genAI: GoogleGenerativeAI | null = null;
 
+const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 1000;
+const REQUEST_TIMEOUT_MS = 30000;
+
 export function getGeminiClient(): GoogleGenerativeAI {
   if (!genAI) {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -11,6 +15,42 @@ export function getGeminiClient(): GoogleGenerativeAI {
     genAI = new GoogleGenerativeAI(apiKey);
   }
   return genAI;
+}
+
+/**
+ * timeout이 있는 Promise wrapper
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error(`Request timeout after ${ms}ms`)), ms)
+    ),
+  ]);
+}
+
+/**
+ * 재시도 가능한 에러인지 확인
+ */
+function isRetryableError(error: unknown): boolean {
+  if (error instanceof Error) {
+    const message = error.message.toLowerCase();
+    return (
+      message.includes('timeout') ||
+      message.includes('rate limit') ||
+      message.includes('429') ||
+      message.includes('503') ||
+      message.includes('network')
+    );
+  }
+  return false;
+}
+
+/**
+ * 지연 함수
+ */
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 export async function generateContent(prompt: string): Promise<string> {
@@ -26,9 +66,30 @@ export async function generateContent(prompt: string): Promise<string> {
     },
   });
 
-  const result = await model.generateContent(prompt);
-  const response = result.response;
-  const text = response.text();
+  let lastError: Error | null = null;
 
-  return text;
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      const result = await withTimeout(
+        model.generateContent(prompt),
+        REQUEST_TIMEOUT_MS
+      );
+      const response = result.response;
+      const text = response.text();
+
+      return text;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+
+      if (attempt < MAX_RETRIES && isRetryableError(error)) {
+        const delayMs = RETRY_DELAY_MS * attempt; // exponential backoff
+        console.warn(`Gemini API attempt ${attempt} failed, retrying in ${delayMs}ms:`, lastError.message);
+        await delay(delayMs);
+      } else {
+        break;
+      }
+    }
+  }
+
+  throw lastError || new Error('Gemini API call failed');
 }

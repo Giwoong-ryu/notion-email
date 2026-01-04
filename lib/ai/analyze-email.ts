@@ -1,6 +1,7 @@
 import { generateContent } from './gemini-client';
 import { buildAnalysisPrompt, SPAM_KEYWORDS, NEWSLETTER_DOMAINS } from './prompts';
 import { EmailAnalysis, AnalysisInput, Priority, Category, EmailType } from './types';
+import { logger } from '../logger';
 
 /**
  * 이메일 분석 메인 함수
@@ -12,6 +13,11 @@ export async function analyzeEmail(input: AnalysisInput): Promise<EmailAnalysis>
   // 1. 빠른 스팸/뉴스레터 체크 (AI 호출 전)
   const quickCheck = quickSpamCheck(input);
   if (quickCheck) {
+    logger.debug('Email classified by quick check', {
+      from: input.from,
+      emailType: quickCheck.emailType,
+      confidence: quickCheck.confidence,
+    });
     return quickCheck;
   }
 
@@ -27,11 +33,21 @@ export async function analyzeEmail(input: AnalysisInput): Promise<EmailAnalysis>
     const response = await generateContent(prompt);
     const analysis = parseAIResponse(response);
 
+    logger.debug('AI analysis completed', {
+      from: input.from,
+      priority: analysis.priority,
+      category: analysis.category,
+      confidence: analysis.confidence,
+    });
+
     return analysis;
   } catch (error) {
-    console.error('AI analysis failed:', error);
+    logger.error('AI analysis failed', error, {
+      from: input.from,
+      subject: input.subject.substring(0, 50),
+    });
 
-    // AI 실패 시 기본 분석 결과 반환
+    // AI 실패 시 기본 분석 결과 반환 (needs_review로 처리됨)
     return getDefaultAnalysis(input);
   }
 }
