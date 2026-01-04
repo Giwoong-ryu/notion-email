@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase/admin';
 import { getGmailClient } from './client';
 import { handleGmailError } from './error-handler';
 import { saveEmailToNotion, checkDuplicateInNotion } from '@/lib/notion/client';
+import { logger } from '@/lib/logger';
 
 type SyncStatus = 'idle' | 'running' | 'success' | 'partial' | 'stopped_auth' | 'stopped_rate_limit' | 'stopped_system_error';
 
@@ -36,6 +37,7 @@ export async function processNewEmail(user: SyncUser) {
   const afterSeconds = (windowStartMs / 1000n).toString();
 
   await updateUserStatus(user.id, 'running');
+  logger.syncStart(user.id);
 
   let maxInternalDate = lastProcessed;
   let minInternalDateInBatch = 9999999999999n;
@@ -87,7 +89,7 @@ export async function processNewEmail(user: SyncUser) {
           detail = res.data;
           internalDate = BigInt(detail.internalDate || '0');
         } catch (getError: any) {
-          console.error(`[Sync] Gmail get error for ${gmailId}:`, getError?.response?.status, getError?.message);
+          logger.error(`Gmail get error for ${gmailId}`, getError, { userId: user.id, gmailId });
           const shouldStop = await handleGmailError(getError, user.id);
           if (shouldStop) return;
           continue;
@@ -118,9 +120,10 @@ export async function processNewEmail(user: SyncUser) {
 
           if (internalDate > maxInternalDate) maxInternalDate = internalDate;
           processedCount++;
+          logger.emailProcessed(user.id, gmailId, 'success');
 
         } catch (processError: any) {
-          console.error(`Failed to save email ${gmailId}:`, processError.message);
+          logger.notionSaveError(user.id, gmailId, processError);
           // processing_logs에 실패 기록
           await supabase.from('processing_logs').insert({
             user_id: user.id,
@@ -135,6 +138,7 @@ export async function processNewEmail(user: SyncUser) {
 
   } catch (e: any) {
     systemError = e?.message || 'unknown_system_error';
+    logger.syncFailed(user.id, e);
   } finally {
     if (systemError) {
       await updateUserStatus(user.id, 'stopped_system_error', systemError);
@@ -163,6 +167,8 @@ export async function processNewEmail(user: SyncUser) {
       last_sync_at: new Date().toISOString(),
       last_processed_internal_date: newCursor.toString(),
     }).eq('id', user.id);
+
+    logger.syncSuccess(user.id, processedCount);
   }
 }
 
