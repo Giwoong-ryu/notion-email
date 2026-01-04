@@ -58,11 +58,27 @@ class Logger {
     this.error('Sync failed', error, { userId, action: 'sync_failed' });
   }
 
-  emailProcessed(userId: string, gmailId: string, status: 'success' | 'failed'): void {
-    if (status === 'success') {
-      this.debug('Email processed', { userId, gmailId, action: 'email_processed' });
-    } else {
-      this.warn('Email processing failed', { userId, gmailId, action: 'email_failed' });
+  emailProcessed(
+    userId: string,
+    gmailId: string,
+    status: 'success' | 'failed' | 'filtered' | 'needs_review',
+    metadata?: { confidence?: number; emailType?: string }
+  ): void {
+    const context = { userId, gmailId, action: 'email_processed', status, ...metadata };
+
+    switch (status) {
+      case 'success':
+        this.debug('Email processed', context);
+        break;
+      case 'filtered':
+        this.debug('Email filtered (spam/promotion)', context);
+        break;
+      case 'needs_review':
+        this.info('Email processed (needs review - low confidence)', context);
+        break;
+      case 'failed':
+        this.warn('Email processing failed', context);
+        break;
     }
   }
 

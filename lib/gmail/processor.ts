@@ -1,7 +1,9 @@
 import { supabase } from '@/lib/supabase/admin';
 import { getGmailClient } from './client';
+import { getHeader, getBody } from './utils';
 import { handleGmailError } from './error-handler';
 import { saveEmailToNotion, checkDuplicateInNotion } from '@/lib/notion/client';
+import { analyzeEmail, shouldProcess, isSpamOrPromotion } from '@/lib/ai';
 import { logger } from '@/lib/logger';
 
 type SyncStatus = 'idle' | 'running' | 'success' | 'partial' | 'stopped_auth' | 'stopped_rate_limit' | 'stopped_system_error';
@@ -107,20 +109,72 @@ export async function processNewEmail(user: SyncUser) {
             continue;
           }
 
-          // Notion에 이메일 저장
-          await saveEmailToNotion(detail, user, internalDate);
+          // 이메일 정보 추출
+          const subject = getHeader(detail, 'Subject') || '(No Subject)';
+          const from = getHeader(detail, 'From') || '';
+          const body = getBody(detail);
+
+          // AI 분석 수행
+          let analysis = null;
+          try {
+            const emailDate = new Date(Number(internalDate)).toISOString();
+            const labels = detail.labelIds || [];
+            analysis = await analyzeEmail({
+              subject,
+              from,
+              body,
+              date: emailDate,
+              labels,
+            });
+            logger.info(`AI analysis completed for ${gmailId}`, {
+              userId: user.id,
+              gmailId,
+              priority: analysis.priority,
+              category: analysis.category,
+              confidence: analysis.confidence,
+              emailType: analysis.emailType,
+            });
+          } catch (aiError: any) {
+            logger.error(`AI analysis failed for ${gmailId}`, aiError, { userId: user.id, gmailId });
+            // AI 분석 실패해도 계속 진행 (분석 없이 저장)
+          }
+
+          // 스팸/프로모션 처리
+          if (analysis && isSpamOrPromotion(analysis)) {
+            // 스팸/프로모션은 로그만 남기고 스킵 (추후 스팸함으로 이동 구현 예정)
+            await supabase.from('processing_logs').insert({
+              user_id: user.id,
+              gmail_id: gmailId,
+              status: 'filtered',
+              confidence: analysis.confidence,
+              processed_at: new Date().toISOString(),
+            });
+            logger.emailProcessed(user.id, gmailId, 'filtered', { emailType: analysis.emailType });
+            if (internalDate > maxInternalDate) maxInternalDate = internalDate;
+            processedCount++;
+            continue;
+          }
+
+          // 신뢰도 체크 (90% 미만이면 검토 필요 표시)
+          const needsReview = analysis && !shouldProcess(analysis);
+
+          // Notion에 이메일 저장 (AI 분석 결과 포함)
+          await saveEmailToNotion(detail, user, internalDate, analysis);
 
           // processing_logs에 성공 기록
           await supabase.from('processing_logs').insert({
             user_id: user.id,
             gmail_id: gmailId,
-            status: 'success',
+            status: needsReview ? 'needs_review' : 'success',
+            confidence: analysis?.confidence || null,
             processed_at: new Date().toISOString(),
           });
 
           if (internalDate > maxInternalDate) maxInternalDate = internalDate;
           processedCount++;
-          logger.emailProcessed(user.id, gmailId, 'success');
+          logger.emailProcessed(user.id, gmailId, needsReview ? 'needs_review' : 'success', {
+            confidence: analysis?.confidence,
+          });
 
         } catch (processError: any) {
           logger.notionSaveError(user.id, gmailId, processError);
