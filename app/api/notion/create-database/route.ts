@@ -121,31 +121,44 @@ export async function POST(request: NextRequest) {
         is_inline: true,
         title: [{ type: "text", text: { content: "Emails" } }],
         properties: {
-          // 제목 (이메일 제목)
-          Name: { title: {} },
-          // 보낸 사람
-          From: { rich_text: {} },
-          // 수신 날짜
-          Date: { date: {} },
-          // 이메일 본문 미리보기
-          Preview: { rich_text: {} },
-          // Gmail 원본 링크
-          Link: { url: {} },
-          // Gmail ID (중복 방지용 - 숨김 권장)
-          GmailID: { rich_text: {} },
-          // 처리 상태
-          Status: {
+          // 1. 제목
+          제목: { title: {} },
+          // 2. 중요도
+          중요도: {
             select: {
               options: [
-                { name: "New", color: "blue" },
-                { name: "Read", color: "gray" },
-                { name: "Important", color: "red" },
-                { name: "Archived", color: "green" },
+                { name: "긴급", color: "red" },
+                { name: "중요", color: "orange" },
+                { name: "보통", color: "yellow" },
+                { name: "참고", color: "green" },
               ],
             },
           },
-          // 라벨
-          Labels: { multi_select: {} },
+          // 3. 카테고리
+          카테고리: {
+            select: {
+              options: [
+                { name: "회의", color: "blue" },
+                { name: "보고서", color: "purple" },
+                { name: "검토", color: "pink" },
+                { name: "승인", color: "red" },
+                { name: "문의", color: "yellow" },
+                { name: "뉴스레터", color: "gray" },
+                { name: "프로모션", color: "brown" },
+                { name: "기타", color: "default" },
+              ],
+            },
+          },
+          // 4. 발신자
+          발신자: { rich_text: {} },
+          // 5. 도착시간
+          도착시간: { date: {} },
+          // 6. 요약
+          요약: { rich_text: {} },
+          // 7. 링크
+          링크: { url: {} },
+          // 8. Gmail ID (중복 방지용)
+          GmailID: { rich_text: {} },
         },
       }),
     });

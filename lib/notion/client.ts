@@ -9,24 +9,24 @@ interface NotionTokenData {
   bot_id: string;
 }
 
-// 중요도 -> Notion Select 매핑
-const PRIORITY_MAP: Record<Priority, { name: string; color: string }> = {
-  urgent: { name: 'Urgent', color: 'red' },
-  important: { name: 'Important', color: 'orange' },
-  normal: { name: 'Normal', color: 'yellow' },
-  reference: { name: 'Reference', color: 'green' },
+// 중요도 -> Notion Select 매핑 (한글)
+const PRIORITY_MAP: Record<Priority, { name: string }> = {
+  urgent: { name: '긴급' },
+  important: { name: '중요' },
+  normal: { name: '보통' },
+  reference: { name: '참고' },
 };
 
-// 카테고리 -> Notion Select 매핑
-const CATEGORY_MAP: Record<Category, { name: string; color: string }> = {
-  meeting: { name: 'Meeting', color: 'blue' },
-  report: { name: 'Report', color: 'purple' },
-  review: { name: 'Review', color: 'pink' },
-  approval: { name: 'Approval', color: 'red' },
-  inquiry: { name: 'Inquiry', color: 'yellow' },
-  newsletter: { name: 'Newsletter', color: 'gray' },
-  promotion: { name: 'Promotion', color: 'brown' },
-  other: { name: 'Other', color: 'default' },
+// 카테고리 -> Notion Select 매핑 (한글)
+const CATEGORY_MAP: Record<Category, { name: string }> = {
+  meeting: { name: '회의' },
+  report: { name: '보고서' },
+  review: { name: '검토' },
+  approval: { name: '승인' },
+  inquiry: { name: '문의' },
+  newsletter: { name: '뉴스레터' },
+  promotion: { name: '프로모션' },
+  other: { name: '기타' },
 };
 
 /**
@@ -49,7 +49,6 @@ export async function saveEmailToNotion(
   const from = getHeader(emailDetail, 'From') || '';
   const date = new Date(Number(internalDate)).toISOString();
   const gmailId = emailDetail.id;
-  const labels = emailDetail.labelIds || [];
 
   // 본문 추출 (최대 2000자)
   let body = getBody(emailDetail);
@@ -58,77 +57,57 @@ export async function saveEmailToNotion(
     body = body.substring(0, 1997) + '...';
   }
 
-  // Notion 프로퍼티 구성
+  // Notion 프로퍼티 구성 (한글 컬럼명)
   const properties: any = {
-    // 기본 필드
-    Name: {
+    // 1. 제목
+    제목: {
       title: [{ text: { content: subject.substring(0, 100) } }],
     },
-    From: {
+    // 4. 발신자
+    발신자: {
       rich_text: [{ text: { content: from.substring(0, 200) } }],
     },
-    Date: {
-      date: { start: date.split('T')[0] },
+    // 5. 도착시간
+    도착시간: {
+      date: { start: date },
     },
-    GmailID: {
-      rich_text: [{ text: { content: gmailId } }],
-    },
-    LINK: {
+    // 7. 링크
+    링크: {
       url: `https://mail.google.com/mail/u/0/#inbox/${gmailId}`,
     },
-    Labels: {
-      multi_select: labels.slice(0, 10).map((label: string) => ({ name: label })),
+    // 8. Gmail ID (중복 방지용)
+    GmailID: {
+      rich_text: [{ text: { content: gmailId } }],
     },
   };
 
   // AI 분석 결과가 있으면 추가
   if (analysis) {
-    // Summary (AI 요약)
-    properties.Summary = {
+    // 6. 요약
+    properties.요약 = {
       rich_text: [{ text: { content: analysis.summary.substring(0, 2000) } }],
     };
 
-    // ActionItems (액션 아이템)
-    if (analysis.actionItems.length > 0) {
-      properties.ActionItems = {
-        rich_text: [{ text: { content: analysis.actionItems.join('\n').substring(0, 2000) } }],
-      };
-    }
-
-    // Priority (중요도)
+    // 2. 중요도
     const priorityInfo = PRIORITY_MAP[analysis.priority];
-    properties.Priority = {
+    properties.중요도 = {
       select: { name: priorityInfo.name },
     };
 
-    // Category (카테고리)
+    // 3. 카테고리
     const categoryInfo = CATEGORY_MAP[analysis.category];
-    properties.Category = {
+    properties.카테고리 = {
       select: { name: categoryInfo.name },
-    };
-
-    // Deadline (마감일)
-    if (analysis.deadline) {
-      properties.Deadline = {
-        date: { start: analysis.deadline },
-      };
-    }
-
-    // Status
-    properties.Status = {
-      select: { name: analysis.priority === 'urgent' ? 'Urgent' : 'New' },
-    };
-
-    // Confidence (신뢰도)
-    properties.Confidence = {
-      number: Math.round(analysis.confidence * 100),
     };
   } else {
     // AI 분석 없을 때 기본값
-    properties.Status = {
-      select: { name: 'New' },
+    properties.중요도 = {
+      select: { name: '보통' },
     };
-    properties.Preview = {
+    properties.카테고리 = {
+      select: { name: '기타' },
+    };
+    properties.요약 = {
       rich_text: [{ text: { content: body.substring(0, 500) } }],
     };
   }
